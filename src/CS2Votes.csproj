@@ -13,6 +13,7 @@
   <ItemGroup>
     <PackageReference Include="CounterStrikeSharp.API" Version="1.0.381" ExcludeAssets="runtime" PrivateAssets="all" />
     <PackageReference Include="CS2MenuManager" Version="1.0.43" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="MySqlConnector" Version="2.6.1" />
   </ItemGroup>
   <ItemGroup>
     <None Update="lang\**\*.json" CopyToOutputDirectory="PreserveNewest" />
