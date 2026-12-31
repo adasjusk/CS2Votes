@@ -5,7 +5,6 @@ using CounterStrikeSharp.API.Modules.Utils;
 
 namespace CS2Votes;
 
-// small translation store. It does not use CSS localizer
 internal sealed class Lang
 {
     private static readonly Dictionary<string, string> ColorTags = BuildColorTags();
@@ -52,7 +51,6 @@ internal sealed class Lang
         return text;
     }
 
-    // remove color tags. used for server console
     public static string Strip(string text)
     {
         foreach (var (tag, value) in ColorTags)

@@ -2,17 +2,19 @@
 
 <img width="1915" height="1063" alt="image" src="https://github.com/user-attachments/assets/8be1a891-2eb8-4497-8064-007fd333564f" />
 
-` These maps are in vote file.`
+`These maps are in vote file.`
 
 A map vote plugin for Counter-Strike 2 servers that play Steam Workshop maps.
 It is a [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp) plugin. It was made for Prop Hunt server: 78.61.47.144:27015.
 
 - **End-of-match vote** in CS2 native vote panel, with map names and pictures.
-  If native panel cannot show a map,  vote uses WASD menu.
+  If native panel cannot show a map, or gets no votes in 20 seconds,  vote uses WASD menu.
 - **`!rtv`**: when enough players vote, match ends and map vote starts.
 - **`!votemap [map]`**: a native F1 (yes) / F2 (no) vote to change to one map now.
   Without a map name, it opens WASD menu with all maps.
+- **`!extend`**: when enough players vote, the round and time limits double. Once per map.
 - **WASD menu** with a countdown. Its shown higher than the normal center text so the game mode HUD does not cover it.
+- Valve maps work too: `{ "Name": "Dust2", "MapName": "de_dust2", "Stock": true }`. They load with `changelevel` and need no `Id`.
 - Workshop maps always load by ID with `host_workshop_map <id>`. 
 - Languages: English and Lithuanian (`src/lang/*.json`).
 
@@ -20,8 +22,8 @@ It is a [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp) p
 
 | Item                                                          | Version                                                        |
 |---------------------------------------------------------------|----------------------------------------------------------------|
-| CounterStrikeSharp                                            | 1.0.374 or later (.NET 10)                                     |
-| [CS2MenuManager](https://github.com/schwarper/CS2MenuManager) | 1.0.42 (shared library in `addons/counterstrikesharp/shared/`) |
+| CounterStrikeSharp                                            | 1.0.381 or later                                               |
+| CS2MenuManager                                                | 1.0.43 or later                                                |
 
 ## Install
 
@@ -31,7 +33,7 @@ It is a [CounterStrikeSharp](https://github.com/roflmuffin/CounterStrikeSharp) p
 3. Start the server, or let CounterStrikeSharp hot-reload the plugin.
    The plugin writes its config to
    `addons/counterstrikesharp/configs/plugins/CS2Votes/CS2Votes.json`.
-4. Put your workshop maps in `Maps`. See `config/CS2Votes.example.json`.
+4. Put your workshop maps in `Maps`. See `config/OrangMapVote.example.json`.
 
 
 ### Native panel
@@ -44,17 +46,3 @@ map that loads is always the workshop map.
 
 A map whose `MapName` is not in `MapGroupMaps` cannot show in the native panel. Then the vote uses the menu.
 After a CS2 update that changes `mg_deathmatch`, update `MapGroupMaps`.
-
-## Build
-
-```sh
-dotnet build src/CS2Votes.csproj -c Release
-# or
-scripts/package.sh
-```
-
-Without a local .NET 10 SDK:
-
-```sh
-docker run --rm -v "$PWD":/w -w /w mcr.microsoft.com/dotnet/sdk:10.0 dotnet build src/CS2Votes.csproj -c Release
-```

@@ -49,9 +49,13 @@
   "Rtv": {
     "Enabled": true,
     "Percent": 0.6,
-    "MinPlayers": 1,
+    "MinPlayers": 2,
     "AllowAfterSeconds": 60,
     "Mode": "Now"
+  },
+  "Extend": {
+    "Enabled": true,
+    "Percent": 0.6
   },
   "VoteMap": {
     "Enabled": true,

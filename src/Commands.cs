@@ -7,13 +7,11 @@ using CounterStrikeSharp.API.Modules.Utils;
 using Microsoft.Extensions.Logging;
 
 namespace CS2Votes;
-
 public sealed partial class CS2Votes
 {
     private const string AdminFlag = "@css/changemap";
 
     // player commands
-
     [ConsoleCommand("css_rtv", "Vote to change the map")]
     [ConsoleCommand("css_rockthevote", "Vote to change the map")]
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
@@ -28,6 +26,13 @@ public sealed partial class CS2Votes
     {
         if (IsHuman(player))
             DoUnRtv(player!);
+    }
+    [ConsoleCommand("css_extend", "Vote to play this map longer")]
+    [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
+    public void CmdExtend(CCSPlayerController? player, CommandInfo info)
+    {
+        if (IsHuman(player))
+            DoExtend(player!);
     }
     [ConsoleCommand("css_votemap", "Start a vote to change to a map now")]
     [ConsoleCommand("css_vmap", "Start a vote to change to a map now")]
@@ -113,7 +118,6 @@ public sealed partial class CS2Votes
         Broadcast("admin.nextmap_set", AdminName(player), map.Name);
         Logger.LogInformation("{Admin} set the next map to {Map} ({Id})", AdminName(player), map.Name, map.Id);
 
-        // during the end-of-match vote this decides vote
         if (_voteActive)
         {
             _voteActive = false;
@@ -162,6 +166,7 @@ public sealed partial class CS2Votes
     {
         CancelPanoramaVote();
         _rtvVoters.Clear();
+        _extendVoters.Clear();
         if (!_intermissionHandled)
         {
             _rtvPassed = false;
@@ -215,7 +220,6 @@ public sealed partial class CS2Votes
             Reply(player, "map.ambiguous", string.Join(", ", matches.Select(m => m.Name)));
             return null;
         }
-        // admins can load any workshop map by its ID, also one that is not in the pool
         if (ulong.TryParse(query, out var id) && id > 0)
             return new MapEntry { Id = id, Name = id.ToString() };
         Reply(player, "map.not_found", query);
@@ -229,6 +233,7 @@ public sealed partial class CS2Votes
         _changeTimer = null;
         _changing = false;
         _state.PendingId = 0;
+        SaveState();
     }
     private static string AdminName(CCSPlayerController? player) =>
         player is { IsValid: true } ? player.PlayerName : "Console";

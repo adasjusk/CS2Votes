@@ -10,22 +10,19 @@ using Microsoft.Extensions.Logging;
 
 namespace CS2Votes;
 
-[MinimumApiVersion(300)]
+[MinimumApiVersion(381)]
 public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
 {
     public override string ModuleName => "CS2Votes";
-    public override string ModuleVersion => "1.0.0";
-    public override string ModuleAuthor => "OrangStudio";
+    public override string ModuleVersion => "2.0.0";
+    public override string ModuleAuthor => "adasjusk";
     public override string ModuleDescription => "Workshop map voting RTV";
     public PluginConfig Config { get; set; } = new();
     private Lang _lang = null!;
     private PersistentState _state = new();
     private string _statePath = "";
-    /// the map that runs now, or null when it is not in the pool
     private MapEntry? _currentMap;
-    // next map chosen by an admin or by !votemap. It skips the end-of-match vote
     private MapEntry? _nextMap;
-    // true when gamemodes_server.txt changed after the server started
     private bool _mapGroupStale;
     private DateTime _mapStartedAt = DateTime.UtcNow;
     private bool _changing;
@@ -36,13 +33,16 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
     {
         var seen = new HashSet<ulong>();
         config.Maps = config.Maps
-            .Where(m => m.Id != 0 && seen.Add(m.Id))
             .Select(m =>
             {
-                m.Name = string.IsNullOrWhiteSpace(m.Name) ? m.Id.ToString() : m.Name.Trim();
+                m.Name = !string.IsNullOrWhiteSpace(m.Name) ? m.Name.Trim() : m.Stock ? m.MapName.Trim() : m.Id.ToString();
                 m.MapName = m.MapName.Trim();
+                // stock maps need no workshop id
+                if (m.Id == 0 && m.Stock && m.MapName.Length > 0)
+                    m.Id = StockId(m.MapName);
                 return m;
             })
+            .Where(m => m.Id != 0 && (!m.Stock || m.MapName.Length > 0) && seen.Add(m.Id))
             .ToList();
 
         config.EndMatchVote.VoteSeconds = Math.Clamp(config.EndMatchVote.VoteSeconds, 5, 120);
@@ -53,7 +53,10 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         config.Rtv.MinPlayers = Math.Max(1, config.Rtv.MinPlayers);
         config.VoteMap.Percent = Math.Clamp(config.VoteMap.Percent, 0.01f, 1f);
         config.VoteMap.VoteSeconds = Math.Clamp(config.VoteMap.VoteSeconds, 5, 60);
+        config.VoteMap.CooldownSeconds = Math.Clamp(config.VoteMap.CooldownSeconds, 0, 3600);
+        config.VoteMap.ChangeDelaySeconds = Math.Clamp(config.VoteMap.ChangeDelaySeconds, 1, 60);
         config.VoteMap.MenuSeconds = Math.Clamp(config.VoteMap.MenuSeconds, 5, 120);
+        config.Extend.Percent = Math.Clamp(config.Extend.Percent, 0.01f, 1f);
         config.Hud.LiftLines = Math.Clamp(config.Hud.LiftLines, 0, 12);
         config.MapGroupMaps = config.MapGroupMaps.Select(m => m.Trim()).Where(m => m.Length > 0).ToList();
         if (config.MapGroupMaps.Count > 0)
@@ -100,6 +103,8 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
     {
         CloseAllHudMenus();
         CancelPanoramaVote();
+        RestoreMaxRounds();
+        RestoreExtend();
     }
 
     private void OnMapStart(string mapName)
@@ -114,6 +119,7 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         _gameRules = null;
 
         RestoreMaxRounds();
+        RestoreExtend();
 
         _currentMap = ResolveCurrentMap();
         if (_currentMap != null)
@@ -127,7 +133,6 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         SaveState();
         Logger.LogInformation("Map started: {Engine} -> {Map}", mapName,
             _currentMap == null ? "not in pool" : $"{_currentMap.Name} ({_currentMap.Id})");
-        // client reads the mapgroup name when it joins new map
         Server.ExecuteCommand($"mapgroup {Config.MapGroup}");
 
         // configs run after OnMapStart
@@ -144,7 +149,6 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
     }
 
     //  server setup
-
     private bool UseNativeUi => Config.EndMatchVote.UiMode.ToLowerInvariant() switch
     {
         "native" => true,
@@ -158,13 +162,12 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
             return;
 
         var vote = Config.EndMatchVote;
-        // the panel reads its maps from the active mapgroup
         Server.ExecuteCommand($"mapgroup {Config.MapGroup}");
         var engineVote = vote.Enabled && UseNativeUi && _nextMap == null;
         SetConVar("mp_endmatch_votenextmap", engineVote ? "1" : "0");
         SetConVar("mp_endmatch_votenextmap_keepcurrent", "0");
         SetConVar("mp_endmatch_votenextleveltime", vote.VoteSeconds.ToString());
-        SetConVar("mp_match_restart_delay", (vote.VoteSeconds + vote.ChangeDelaySeconds + 25).ToString());
+        SetConVar("mp_match_restart_delay", (vote.VoteSeconds * 2 + vote.ChangeDelaySeconds + 25).ToString());
         SetConVar("mp_match_end_changelevel", "0");
         SetConVar("mp_match_end_restart", "0");
     }
@@ -177,8 +180,6 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         Server.ExecuteCommand($"{name} {value}");
     }
 
-    // writes game/csgo/gamemodes_server.txt so the mapgroup has maps from config
-    // The engine reads this file only at startup.
     private void WriteMapGroupFile()
     {
         if (!Config.ManageGamemodesFile || Config.MapGroupMaps.Count > 0 || Config.Maps.Count == 0)
@@ -213,7 +214,7 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
     }
 
     private static List<string> MapGroupEntries(string text) =>
-        System.Text.RegularExpressions.Regex.Matches(text, "\"(workshop/\\d+/[^\"]+)\"")
+        System.Text.RegularExpressions.Regex.Matches(text, "\"(workshop/\\d+/[^\"]+|[a-z]+_[^\"]+)\"\\s+\"\"")
             .Select(m => m.Groups[1].Value.ToLowerInvariant())
             .ToList();
 
@@ -229,14 +230,13 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         foreach (var map in Config.Maps)
         {
             var baseName = string.IsNullOrEmpty(map.MapName) ? map.Name : map.MapName;
-            sb.Append($"\t\t\t\t\"workshop/{map.Id}/{baseName}\"\t\t\"\"\n");
+            var entry = map.Stock ? baseName : $"workshop/{map.Id}/{baseName}";
+            sb.Append($"\t\t\t\t\"{entry}\"\t\t\"\"\n");
         }
         sb.Append("\t\t\t}\n\t\t}\n\t}\n}\n");
         return sb.ToString();
     }
 
-    //  maps
-    /// index of the map in active mapgroup, as engine and client count it; -1 when it is not there anymore
     private int MapGroupIndex(MapEntry map) => Config.MapGroupMaps.Count > 0
         ? Config.MapGroupMaps.FindIndex(m => m.Equals(map.MapName, StringComparison.OrdinalIgnoreCase))
         : Config.Maps.IndexOf(map);
@@ -253,7 +253,6 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         return pending;
     }
 
-    // finds a map by workshop ID, display name, engine name or a unique part of a name.
     private List<MapEntry> FindMaps(string query)
     {
         query = query.Trim();
@@ -291,12 +290,12 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
 
     private void ChangeMapNow(MapEntry map)
     {
-        Server.ExecuteCommand($"host_workshop_map {map.Id}");
+        Server.ExecuteCommand(map.Stock ? $"changelevel {map.MapName}" : $"host_workshop_map {map.Id}");
 
         // if map does not load
         _changeTimer = AddTimer(45f, () =>
         {
-            Logger.LogError("host_workshop_map {Id} did not change the map in 45s.", map.Id);
+            Logger.LogError("{Map} ({Id}) did not load in 45s.", map.Name, map.Id);
             _changing = false;
             _state.PendingId = 0;
             SaveState();
@@ -304,12 +303,19 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         }, TimerFlags.STOP_ON_MAPCHANGE);
     }
 
+    private static ulong StockId(string mapName)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var ch in mapName.ToLowerInvariant())
+            hash = (hash ^ ch) * 1099511628211UL;
+        // above any workshop id
+        return hash | 1UL << 63;
+    }
+
     private void SaveState()
     {
         try
-        {
-            _state.Save(_statePath);
-        }
+        {_state.Save(_statePath);}
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "Cannot save state.json");
@@ -342,7 +348,6 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         .ToList();
 
     private static bool IsHuman(CCSPlayerController? p) => p is { IsValid: true, IsBot: false, IsHLTV: false };
-
     private string LanguageOf(CCSPlayerController? player)
     {
         if (player == null || !player.IsValid)
@@ -423,9 +428,10 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
         var steamId = player.SteamID;
         _menuVotes.Remove(steamId);
         _hudMenus.Remove(player.Slot);
+        if (_extendVoters.Remove(steamId))
+            Server.NextFrame(CheckExtendThreshold);
         if (_rtvVoters.Remove(steamId))
         {
-            // one human less can be enough for rest
             Server.NextFrame(CheckRtvThreshold);
         }
         return HookResult.Continue;
@@ -446,6 +452,9 @@ public sealed partial class CS2Votes : BasePlugin, IPluginConfig<PluginConfig>
                 case "rtv":
                 case "rockthevote":
                     DoRtv(player);
+                    break;
+                case "extend":
+                    DoExtend(player);
                     break;
                 case "nextmap":
                     ShowNextMap(player);

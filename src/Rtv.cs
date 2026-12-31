@@ -6,8 +6,6 @@ using CounterStrikeSharp.API.Modules.Timers;
 using Microsoft.Extensions.Logging;
 
 namespace CS2Votes;
-
-// Rock the vote. When it passes, the match ends
 public sealed partial class CS2Votes
 {
     private readonly HashSet<ulong> _rtvVoters = [];
@@ -88,7 +86,6 @@ public sealed partial class CS2Votes
         if (_rtvPassed || MatchIsEnding || _rtvVoters.Count == 0)
             return;
 
-        // only count voters that are still here, no lefties
         var here = Humans().Select(p => p.SteamID).ToHashSet();
         _rtvVoters.IntersectWith(here);
 
@@ -118,7 +115,6 @@ public sealed partial class CS2Votes
             return;
         }
 
-        // The match ends when the number of played rounds reaches mp_maxrounds.
         _savedMaxRounds ??= MaxRounds;
         var target = RoundsPlayed + 1;
         Server.ExecuteCommand($"mp_maxrounds {target}");
@@ -129,11 +125,6 @@ public sealed partial class CS2Votes
             EndMatchNow(rules);
     }
 
-    /// <summary>
-    /// ends the current round at once, so that the match ends.
-    /// we let the round clock end, the engine then ends the round
-    /// the normal way (mp_default_team_winner_no_objective) and the mode script accepts it.
-    /// </summary>
     private void EndMatchNow(CCSGameRules rules)
     {
         var elapsed = Server.CurrentTime - rules.RoundStartTime;
@@ -144,7 +135,6 @@ public sealed partial class CS2Votes
         if (_gameRulesProxy is { IsValid: true })
             Utilities.SetStateChanged(_gameRulesProxy, "CCSGameRulesProxy", "m_pGameRules");
 
-        // if the round is still running after the clock ended
         var roundStart = rules.RoundStartTime;
         AddTimer(4.0f, () =>
         {

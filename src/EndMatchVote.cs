@@ -4,7 +4,6 @@ using CounterStrikeSharp.API.Modules.Timers;
 using Microsoft.Extensions.Logging;
 namespace CS2Votes;
 
-// end-of-match vote with native UI engine shows its map vote panel after scoreboard.
 public sealed partial class CS2Votes
 {
     private bool _intermissionHandled;
@@ -13,6 +12,9 @@ public sealed partial class CS2Votes
     private bool _selectingSeen;
     private bool _finishScheduled;
     private DateTime _voteDeadline;
+    private DateTime _voteStarted;
+    // time for scoreboard and panel
+    private const int NativeGraceSeconds = 20;
     private List<MapEntry> _voteOptions = [];
     private readonly Dictionary<ulong, int> _menuVotes = [];
     private readonly Dictionary<ulong, int> _seenNativeVotes = [];
@@ -50,18 +52,18 @@ public sealed partial class CS2Votes
             return HookResult.Continue;
         }
         var options = BuildVoteOptions();
-        if (!Config.EndMatchVote.Enabled || options.Count == 1)
+        // nobody here to vote
+        if (!Config.EndMatchVote.Enabled || options.Count == 1 || Humans().Count == 0)
         {
             var map = options[Random.Shared.Next(options.Count)];
             Broadcast("endmatch.nextmap_set", map.Name);
-            ScheduleMapChange(map, Config.EndMatchVote.ChangeDelaySeconds + 4, "rotation (vote disabled)");
+            ScheduleMapChange(map, Config.EndMatchVote.ChangeDelaySeconds + 4, "rotation (no vote)");
             return HookResult.Continue;
         }
         StartEndMatchVote(options);
         return HookResult.Continue;
     }
 
-    // pool without recently played maps. Never fewer than two options if the pool allows it.
     private List<MapEntry> BuildVoteOptions()
     {
         var excluded = _state.History.Take(Config.EndMatchVote.ExcludeRecentMaps).ToHashSet();
@@ -74,7 +76,6 @@ public sealed partial class CS2Votes
         if (pool.Count == 0)
             pool = [.. Config.Maps];
 
-        // random subset when the pool is larger than the panel
         return pool
             .OrderBy(_ => Random.Shared.Next())
             .Take(Config.EndMatchVote.MaxOptions)
@@ -86,12 +87,14 @@ public sealed partial class CS2Votes
     {
         _voteOptions = options;
         _voteActive = true;
+        _voteStarted = DateTime.UtcNow;
         _nativeVote = UseNativeUi && FillNativeOptions(options);
+        // the panel would cover the menu
+        SetConVar("mp_endmatch_votenextmap", _nativeVote ? "1" : "0");
 
         var seconds = Config.EndMatchVote.VoteSeconds;
         if (_nativeVote)
         {
-            // engine shows panel after the scoreboard; its own selecting map event, normally ends the vote.
             _voteDeadline = DateTime.UtcNow.AddSeconds(seconds + 12);
             Broadcast("endmatch.started_native", seconds);
         }
@@ -127,7 +130,6 @@ public sealed partial class CS2Votes
         }
 
         WriteNativeOptions(rules, indices);
-        // engine can fill arrays itself at intermission.
         AddTimer(1f, () => ReapplyNativeOptions(indices), TimerFlags.STOP_ON_MAPCHANGE);
         AddTimer(3f, () => ReapplyNativeOptions(indices), TimerFlags.STOP_ON_MAPCHANGE);
         return true;
@@ -173,7 +175,6 @@ public sealed partial class CS2Votes
                     return;
                 var changed = !_menuVotes.TryGetValue(p.SteamID, out var old) || old != slot;
                 _menuVotes[p.SteamID] = slot;
-                // menu stays open until the vote ends
                 menu.Marked = slot;
                 menu.Dirty = true;
                 if (changed)
@@ -185,7 +186,6 @@ public sealed partial class CS2Votes
         OpenHudMenu(player, menu);
     }
 
-    // slot (0-based) the player voted for, or -1
     private int VoteSlotOf(CCSPlayerController player)
     {
         int slot;
@@ -213,7 +213,6 @@ public sealed partial class CS2Votes
 
         if (_nativeVote)
         {
-            // tell chat who voted for what, like good old RTV plugins did!
             foreach (var player in Humans())
             {
                 var slot = VoteSlotOf(player);
@@ -224,10 +223,28 @@ public sealed partial class CS2Votes
             }
         }
 
+        if (_nativeVote && !Humans().Any(p => VoteSlotOf(p) >= 0)
+            && DateTime.UtcNow >= _voteStarted.AddSeconds(NativeGraceSeconds))
+            SwitchToMenu();
+
         if (AllHumansVoted())
             ScheduleFinish(2f);
         else if (DateTime.UtcNow >= _voteDeadline)
             ScheduleFinish(0.1f);
+    }
+
+    // the panel got no votes
+    private void SwitchToMenu()
+    {
+        if (_finishScheduled || Humans().Count == 0)
+            return;
+        Logger.LogWarning("No votes from the native panel with {Humans} players. Using the menu.", Humans().Count);
+        _nativeVote = false;
+        SetConVar("mp_endmatch_votenextmap", "0");
+        _voteDeadline = DateTime.UtcNow.AddSeconds(Config.EndMatchVote.VoteSeconds);
+        foreach (var player in Humans())
+            ShowEndMatchMenu(player);
+        Broadcast("endmatch.started_menu", Config.EndMatchVote.VoteSeconds);
     }
 
     private HookResult OnSelectingMap(EventEndmatchMapvoteSelectingMap @event, GameEventInfo info)
@@ -238,7 +255,7 @@ public sealed partial class CS2Votes
             string.Join(",", new[] { @event.Slot1, @event.Slot2, @event.Slot3, @event.Slot4, @event.Slot5,
                 @event.Slot6, @event.Slot7, @event.Slot8, @event.Slot9, @event.Slot10 }),
             GameRules?.EndMatchMapVoteWinner);
-        if (_voteActive)
+        if (_voteActive && _nativeVote)
             ScheduleFinish(0.2f);
         return HookResult.Continue;
     }
@@ -268,12 +285,9 @@ public sealed partial class CS2Votes
         var tied = Enumerable.Range(0, counts.Length).Where(i => counts[i] == top).ToList();
         int winner;
         if (tied.Count == 1)
-        {
-            winner = tied[0];
-        }
+        { winner = tied[0]; }
         else
         {
-            // engine plays its roulette and shows winner
             var engineWinner = GameRules?.EndMatchMapVoteWinner ?? -1;
             if (_nativeVote && _selectingSeen && engineWinner < 0 && attempt < 12)
             {

@@ -25,10 +25,6 @@ internal sealed class HudMenu(string title, DateTime deadline)
     public bool Dirty { get; set; } = true;
 }
 
-/// <summary>
-/// our own WASD menu in center HTML panel. CS2MenuManager menu cannot move and has no timer
-/// the panel grows up from a fixed bottom edge so the text sits above the HUD
-/// </summary>
 public sealed partial class CS2Votes
 {
     private const string ColorAccent = "#FF8A00";
@@ -43,7 +39,6 @@ public sealed partial class CS2Votes
     private readonly Dictionary<int, HudMenu> _hudMenus = [];
     private void OpenHudMenu(CCSPlayerController player, HudMenu menu)
     {
-        // Only one center HTML text can show
         MenuManager.CloseActiveMenu(player);
         menu.OldButtons = player.Buttons;
         menu.Selected = Math.Max(0, menu.Items.FindIndex(i => i.Enabled));
@@ -89,7 +84,7 @@ public sealed partial class CS2Votes
 
             HandleHudMenuKeys(player, menu);
             if (!_hudMenus.TryGetValue(slot, out var current) || current != menu)
-                continue; // the select action closed or replaced the menu
+                continue;
 
             var seconds = (int)Math.Ceiling((menu.Deadline - now).TotalSeconds);
             if (menu.Dirty || seconds != menu.HtmlSeconds)
@@ -98,7 +93,6 @@ public sealed partial class CS2Votes
                 menu.HtmlSeconds = seconds;
                 menu.Dirty = false;
             }
-            // panel fades out when it is not sent again so send it every tick.
             player.PrintToCenterHtml(menu.Html);
         }
     }
@@ -164,7 +158,6 @@ public sealed partial class CS2Votes
         }
         sb.Append($"<font class='fontSize-s' color='{ColorMuted}'>{Html(T(player, "menu.keys"))}</font>");
 
-        // empty lines under the text push it up, above the game mode HUD.
         for (var i = 0; i < Config.Hud.LiftLines; i++)
             sb.Append("<br>&nbsp;");
         return sb.ToString();
